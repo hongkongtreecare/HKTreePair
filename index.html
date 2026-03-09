@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HK Tree Map - Explorer Pro</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+    <script src="https://unpkg.com/papaparse@latest/papaparse.min.js"></script>
+    <style>
+        /* Base Styles */
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; overflow: hidden; }
+        #map { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        #loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(255, 255, 255, 0.9); padding: 20px; border-radius: 8px; z-index: 1001; box-shadow: 0 2px 10px rgba(0,0,0,0.2); }
+
+        /* Controls */
+        .top-left-controls { position: absolute; top: 10px; left: 10px; z-index: 1000; display: flex; flex-direction: column; gap: 10px; }
+        .control-group { background: white; border-radius: 4px; box-shadow: 0 1px 5px rgba(0,0,0,0.4); overflow: hidden; }
+        .zoom-controls button, .toggle-btn { width: 34px; height: 34px; border: none; background: white; cursor: pointer; font-size: 16px; transition: background 0.2s; border-radius: 4px; box-shadow: 0 1px 5px rgba(0,0,0,0.4); }
+        .zoom-controls button:hover, .toggle-btn:hover { background: #f4f4f4; }
+        .collapsed { display: none; }
+
+        /* Geolocation Pulse */
+        .user-location-marker { background: #4a90e2; border: 2px solid white; border-radius: 50%; width: 12px; height: 12px; }
+        .pulse { border-radius: 50%; height: 12px; width: 12px; position: absolute; left: 0; top: 0; animation: pulsate 2s ease-out infinite; opacity: 0; box-shadow: 0 0 1px 2px #4a90e2; }
+        @keyframes pulsate { 0% {transform: scale(0.1); opacity: 0;} 50% {opacity: 1;} 100% {transform: scale(2.5); opacity: 0;} }
+
+        /* Panel & Tabs */
+        .main-panel { position: absolute; bottom: 10px; left: 10px; width: 350px; max-height: 75vh; background: white; border-radius: 8px; box-shadow: 0 2px 15px rgba(0,0,0,0.3); z-index: 1000; display: flex; flex-direction: column; }
+        .panel-header { padding: 12px 15px; background: #2c5f2d; color: white; display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+        .panel-content { overflow-y: auto; flex-grow: 1; }
+        .tabs { display: flex; background: #f8f8f8; border-bottom: 1px solid #ddd; }
+        .tab { flex: 1; padding: 10px; border: none; background: none; cursor: pointer; font-size: 13px; }
+        .tab.active { background: white; border-bottom: 2px solid #2c5f2d; font-weight: bold; }
+        .tab-content { padding: 15px; display: none; }
+        .tab-content.active { display: block; }
+
+        /* UI Components */
+        .search-box { display: flex; gap: 5px; margin-bottom: 10px; }
+        .search-box input { flex: 1; padding: 8px; border: 1px solid #ddd; border-radius: 4px; }
+        .action-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 10px; }
+        .btn { padding: 8px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; transition: 0.2s; text-align: center; text-decoration: none; display: inline-block; }
+        .btn-primary { background: #2c5f2d; color: white; }
+        .btn-secondary { background: #6c757d; color: white; }
+        .btn-special { background: #d4af37; color: white; font-weight: bold; grid-column: span 2; }
+        .btn-add { background: #4a90e2; color: white; font-weight: bold; grid-column: span 2; margin-top: 5px; }
+
+        /* Filter Row Styles */
+        .filter-option { display: flex; align-items: center; padding: 6px 0; font-size: 13px; border-bottom: 1px solid #f9f9f9; }
+        .species-color { width: 14px; height: 14px; margin-right: 8px; border: 1px solid rgba(0,0,0,0.2); display: inline-block; border-radius: 50%; flex-shrink: 0; }
+        
+        #speciesFilters { max-height: 250px; overflow-y: auto; border-top: 1px solid #eee; }
+
+        /* Container for the orientation marker */
+        .user-location-parent {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* The Fan Shape (Field of View) */
+        /* Hide the fan by default */
+        .user-fov-fan {
+            display: none;
+            position: absolute;
+            width: 0;
+            height: 0;
+            border-left: 40px solid transparent;
+            border-right: 40px solid transparent;
+            border-top: 80px solid rgba(44, 95, 45, 0.4); 
+            border-radius: 50% 50% 0 0;
+            top: -80px;
+            transform-origin: bottom center;
+            pointer-events: none;
+            z-index: -1;
+        }
+
+        /* Only display fan when map-zoom-high class is present */
+        .map-zoom-high .user-fov-fan {
+            display: block;
+        }
+
+        .user-location-marker {
+            background: #4a90e2;
+            border: 2px solid white;
+            border-radius: 50%;
+            width: 14px;
+            height: 14px;
+            box-shadow: 0 0 5px rgba(0,0,0,0.4);
+            z-index: 2;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="map"></div>
+    <div id="loading">Initializing Map...</div>
+
+    <div class="top-left-controls">
+        <div class="control-group zoom-controls">
+            <button onclick="map.zoomIn()">+</button>
+            <button onclick="map.zoomOut()">-</button>
+        </div>
+        <button class="toggle-btn" title="Recenter to AGPS" onclick="geolocate(true)">
+            <i class="fas fa-crosshairs"></i>
+        </button>
+        <button class="toggle-btn" onclick="toggleLayerSelector()"><i class="fas fa-layer-group"></i></button>
+        <div class="control-group layer-selector collapsed" id="layerSelector" style="padding: 10px; min-width: 160px;">
+            <h4 style="font-size: 12px; margin-bottom: 5px;">Base Map</h4>
+            <label style="display:block; font-size: 11px;"><input type="radio" name="base" checked onclick="changeBaseMap('landsD')"> Lands Department</label>
+            <label style="display:block; font-size: 11px;"><input type="radio" name="base" onclick="changeBaseMap('osm')"> OpenStreetMap</label>
+            <label style="display:block; font-size: 11px;"><input type="radio" name="base" onclick="changeBaseMap('satellite')"> Satellite Image</label>
+        </div>
+    </div>
+
+    <div class="main-panel">
+        <div class="panel-header" onclick="togglePanel()">
+            <h3>Tree Explorer</h3>
+            <i id="panelToggleIcon" class="fas fa-chevron-down"></i>
+        </div>
+        <div id="panelContent" class="panel-content">
+            <div class="tabs">
+                <button class="tab active" onclick="switchTab('filters')">Filters</button>
+                <button class="tab" onclick="switchTab('search')">Search ID</button>
+                <button class="tab" onclick="switchTab('stats')">Stats</button>
+            </div>
+
+            <div id="filtersTab" class="tab-content active">
+                <div class="action-buttons">
+                    <button class="btn btn-secondary" onclick="setAllSpecies(true)">Select All</button>
+                    <button class="btn btn-secondary" onclick="setAllSpecies(false)">Unselect All</button>
+                    <button class="btn btn-special" onclick="selectSpecialSpecies()">
+                        <i class="fas fa-star"></i> Select Special (Selection.csv)
+                    </button>
+                    <a href="map/addtree.html" class="btn btn-add">
+                        <i class="fas fa-plus-circle"></i> Add Tree
+                    </a>
+                </div>
+
+                <div class="search-box">
+                    <input type="text" id="speciesSearchInput" list="speciesList" placeholder="Find species to add...">
+                    <datalist id="speciesList"></datalist>
+                    <button class="btn btn-primary" onclick="addSpecificSpecies()">Add</button>
+                </div>
+
+                <div id="speciesFilters"></div>
+            </div>
+
+            <div id="searchTab" class="tab-content">
+                <div class="search-box">
+                    <input type="text" id="idSearchInput" placeholder="Enter Tree ID (fid)..." oninput="searchByID()">
+                </div>
+                <div id="searchResults" style="max-height: 200px; overflow-y: auto;"></div>
+            </div>
+
+            <div id="statsTab" class="tab-content">
+                <div id="statsGrid"></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+    <script>
+        // --- Configuration ---
+        const API_URL = "YOUR_APPS_SCRIPT_WEB_APP_URL_HERE"; 
+        let map, clusterGroup, treesData = [];
+        let userMarker = null;
+        let currentHeading = 0;
+
+        function initMap() {
+            map = L.map('map', { center: [22.3193, 114.1694], zoom: 18, zoomControl: false });
+            baseLayers.landsD.addTo(map);
+            clusterGroup = L.markerClusterGroup({ disableClusteringAtZoom: 19 }).addTo(map);
+            
+            setupZoomListener();
+            initOrientation();
+            
+            // Step 1: Automatically geolocate and fetch data on load
+            geolocate(true); 
+        }
+
+        /**
+         * Enhanced Geolocation: Obtains AGPS coordinates and triggers API fetch
+         */
+        function geolocate(isManual) {
+            document.getElementById('loading').style.display = 'block';
+            document.getElementById('loading').innerText = "Locating & Fetching Nearby Trees...";
+
+            navigator.geolocation.getCurrentPosition(async (pos) => {
+                const { latitude, longitude } = pos.coords;
+                
+                // Update User Marker UI
+                updateUserLocationMarker(latitude, longitude);
+
+                if (isManual) map.setView([latitude, longitude], 19);
+
+                // Step 2: Make JSON request to App Script based on current location
+                await fetchNearbyTrees(longitude, latitude);
+                
+            }, (err) => {
+                alert("Geolocation failed: " + err.message);
+                document.getElementById('loading').style.display = 'none';
+            }, { enableHighAccuracy: true });
+        }
+
+        /**
+         * API Request to Google Apps Script
+         */
+        async function fetchNearbyTrees(lng, lat) {
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        username: "field_user",
+                        center_x: lng,
+                        center_y: lat
+                    })
+                });
+
+                const csvText = await response.text();
+                
+                // Parse the returned CSV fragment
+                Papa.parse(csvText, {
+                    header: true,
+                    skipEmptyLines: true,
+                    complete: function(results) {
+                        treesData = results.data.map(t => ({
+                            ...t,
+                            lat: parseFloat(t.y),
+                            lng: parseFloat(t.x)
+                        })).filter(t => !isNaN(t.lat));
+                        
+                        renderMarkers();
+                        document.getElementById('loading').style.display = 'none';
+                        updateStats();
+                    }
+                });
+            } catch (e) {
+                console.error("API Error:", e);
+                alert("Failed to fetch data from API.");
+                document.getElementById('loading').style.display = 'none';
+            }
+        }
+
+        /**
+         * Render Markers with conditional coloring
+         */
+        function renderMarkers() {
+            clusterGroup.clearLayers();
+            
+            treesData.forEach(t => {
+                // Logic: Red if both tags are empty, Green otherwise
+                const hasTag = (t["TMO TAG ID"] && t["TMO TAG ID"].trim() !== "") || 
+                            (t["LCSD TAG ID"] && t["LCSD TAG ID"].trim() !== "");
+                
+                const markerColor = hasTag ? "#2ecc71" : "#e74c3c"; // Green vs Red
+
+                const marker = L.marker([t.lat, t.lng], {
+                    icon: L.divIcon({
+                        className: 'tree-marker',
+                        html: `<div class="species-color" style="background:${markerColor}; border: 2px solid white; width:16px; height:16px;"></div>`,
+                        iconSize: [16, 16]
+                    })
+                });
+
+                marker.on('click', () => showPopup(t));
+                clusterGroup.addLayer(marker);
+            });
+        }
+
+        /**
+         * Detailed Popup with "Pair Tree" button
+         */
+        function showPopup(t) {
+            const name = `${t.botanical_name || 'Unknown'} (${t.chinese_name || 'N/A'})`;
+            
+            // Create Table Rows for all fields dynamically
+            let tableRows = "";
+            for (const [key, value] of Object.entries(t)) {
+                if (key !== 'lat' && key !== 'lng') {
+                    tableRows += `<tr><td style="padding:2px 0;"><b>${key}:</b></td><td>${value || '-'}</td></tr>`;
+                }
+            }
+
+            const content = `
+                <div style="font-family: sans-serif; min-width: 250px;">
+                    <button class="btn btn-add" style="width:100%; margin-bottom:10px; background:#4a90e2;" onclick="alert('QR Pairing Reserved for Next Stage')">
+                        <i class="fas fa-qrcode"></i> Pair Tree Via QR Code
+                    </button>
+                    <b style="font-size: 14px; color: #2c5f2d;">${name}</b><br>
+                    <hr style="margin: 8px 0; border: 0; border-top: 1px solid #eee;">
+                    <div style="max-height: 200px; overflow-y: auto;">
+                        <table style="width: 100%; font-size: 11px; border-collapse: collapse;">
+                            ${tableRows}
+                        </table>
+                    </div>
+                </div>
+            `;
+            L.popup().setLatLng([t.lat, t.lng]).setContent(content).openOn(map);
+        }
+
+        // Helper to handle orientation and marker updates
+        function updateUserLocationMarker(lat, lng) {
+            if (userMarker) map.removeLayer(userMarker);
+            const userIcon = L.divIcon({
+                className: 'user-location-parent',
+                html: `
+                    <div class="user-fov-fan" style="transform: rotate(${currentHeading}deg)"></div>
+                    <div class="user-location-marker"></div>
+                    <div class="pulse"></div>
+                `,
+                iconSize: [14, 14]
+            });
+            userMarker = L.marker([lat, lng], { icon: userIcon, zIndexOffset: 1000 }).addTo(map);
+        }
+    </script>
+</body>
+
+</html>
+
